@@ -162,3 +162,35 @@ async def test_export_teleporter_fallback_filename_and_empty_error() -> None:
     with pytest.raises(PiHoleAPIError, match="empty archive"):
         await empty_client.export_teleporter()
     await empty_client.close()
+
+
+@pytest.mark.asyncio
+async def test_teleporter_403_includes_app_sudo_hint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        if request.url.path == "/api/teleporter":
+            return httpx.Response(403, json={"error": {"message": "Forbidden"}})
+        return httpx.Response(204)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(PiHoleAPIError, match="app_sudo"):
+        await client.export_teleporter()
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_network_error_wraps_httpx_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(PiHoleAPIError, match="network error"):
+        await client.get_blocking()
+    await client.close()

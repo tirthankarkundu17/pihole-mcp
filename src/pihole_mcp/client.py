@@ -76,10 +76,15 @@ class PiHoleClient:
                     "PIHOLE_PASSWORD is not set. Configure a Pi-hole App Password in your MCP env."
                 )
 
-            response = await self._http.post(
-                "/api/auth",
-                json={"password": self.config.password},
-            )
+            try:
+                response = await self._http.post(
+                    "/api/auth",
+                    json={"password": self.config.password},
+                )
+            except httpx.HTTPError as exc:
+                raise PiHoleAPIError(
+                    f"POST /api/auth network error ({self.config.base_url}): {exc}"
+                ) from exc
             if response.status_code >= 400:
                 raise PiHoleAPIError(
                     f"Authentication failed ({response.status_code}): {self._extract_error(response)}",
@@ -144,13 +149,18 @@ class PiHoleClient:
         if self._csrf:
             headers["X-FTL-CSRF"] = self._csrf
 
-        response = await self._http.request(
-            method,
-            path,
-            headers=headers,
-            timeout=timeout or self.config.timeout,
-            **kwargs,
-        )
+        try:
+            response = await self._http.request(
+                method,
+                path,
+                headers=headers,
+                timeout=timeout or self.config.timeout,
+                **kwargs,
+            )
+        except httpx.HTTPError as exc:
+            raise PiHoleAPIError(
+                f"{method} {path} network error ({self.config.base_url}): {exc}"
+            ) from exc
 
         if response.status_code == 401 and retry_on_401:
             await self.authenticate(force=True)
@@ -164,8 +174,10 @@ class PiHoleClient:
 
         if response.status_code >= 400:
             detail = self._extract_error(response)
-            if response.status_code == 403 and path.startswith("/api/config"):
-                detail += " (Hint: modifying config via API requires webserver.api.app_sudo = true)"
+            if response.status_code == 403 and (
+                path.startswith("/api/config") or path.startswith("/api/teleporter")
+            ):
+                detail += " (Hint: this endpoint requires webserver.api.app_sudo = true when using an App Password)"
             raise PiHoleAPIError(
                 f"{method} {path} failed ({response.status_code}): {detail}",
                 status_code=response.status_code,

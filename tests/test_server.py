@@ -3,8 +3,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+from mcp.server.mcpserver.exceptions import ToolError
 import pytest
 
+from pihole_mcp.client import PiHoleAPIError
 from pihole_mcp.server import mcp, pihole_export_teleporter
 
 
@@ -54,8 +56,22 @@ async def test_export_teleporter_writes_to_directory_and_respects_overwrite(tmp_
     assert Path(result["path"]) == dest.resolve()
     assert dest.read_bytes() == payload
 
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ToolError, match="already exists"):
         await pihole_export_teleporter(ctx, output_path=str(dest), overwrite=False)
 
     overwritten = await pihole_export_teleporter(ctx, output_path=str(dest), overwrite=True)
     assert overwritten["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_tool_surfaces_pihole_api_error_as_tool_error(tmp_path: Path) -> None:
+    class FailingClient:
+        async def export_teleporter(self) -> tuple[bytes, str]:
+            raise PiHoleAPIError("GET /api/teleporter failed (403): Forbidden")
+
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context={"client": FailingClient()})
+    )
+
+    with pytest.raises(ToolError, match="403"):
+        await pihole_export_teleporter(ctx, output_path=str(tmp_path))
