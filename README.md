@@ -12,7 +12,7 @@ A local Python **MCPServer** (`mcp` 2.x + `httpx`) for inspecting and managing a
   - `pihole_list_domains`, `pihole_add_domain`, `pihole_delete_domain`
   - `pihole_list_groups`, `pihole_list_clients`
   - `pihole_get_config`, `pihole_update_config`
-  - `pihole_run_gravity`
+  - `pihole_run_gravity`, `pihole_export_teleporter`
 
 ## Setup
 

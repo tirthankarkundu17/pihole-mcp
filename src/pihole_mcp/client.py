@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import os
+from pathlib import Path
+import re
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -123,7 +126,7 @@ class PiHoleClient:
             pass
         return response.text.strip() or f"HTTP {response.status_code}"
 
-    async def _request(
+    async def _send(
         self,
         method: str,
         path: str,
@@ -131,7 +134,7 @@ class PiHoleClient:
         retry_on_401: bool = True,
         timeout: float | None = None,
         **kwargs: Any,
-    ) -> Any:
+    ) -> httpx.Response:
         if not self._sid:
             await self.authenticate()
 
@@ -151,7 +154,7 @@ class PiHoleClient:
 
         if response.status_code == 401 and retry_on_401:
             await self.authenticate(force=True)
-            return await self._request(
+            return await self._send(
                 method,
                 path,
                 retry_on_401=False,
@@ -167,6 +170,25 @@ class PiHoleClient:
                 f"{method} {path} failed ({response.status_code}): {detail}",
                 status_code=response.status_code,
             )
+
+        return response
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        retry_on_401: bool = True,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        response = await self._send(
+            method,
+            path,
+            retry_on_401=retry_on_401,
+            timeout=timeout,
+            **kwargs,
+        )
 
         if response.status_code == 204 or not response.content:
             return {"ok": True}
@@ -326,3 +348,28 @@ class PiHoleClient:
 
     async def run_gravity(self) -> Any:
         return await self._request("POST", "/api/action/gravity", timeout=120.0)
+
+    @staticmethod
+    def _filename_from_disposition(header: str) -> str | None:
+        match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', header, re.IGNORECASE)
+        if not match:
+            return None
+        raw = unquote(match.group(1).strip()).replace("\\", "/")
+        name = Path(raw).name
+        if not name or name in {".", ".."}:
+            return None
+        return name
+
+    async def export_teleporter(self) -> tuple[bytes, str]:
+        """Download a Pi-hole Teleporter backup archive via GET /api/teleporter."""
+        response = await self._send("GET", "/api/teleporter", timeout=120.0)
+        if not response.content:
+            raise PiHoleAPIError("GET /api/teleporter returned an empty archive.")
+
+        filename = self._filename_from_disposition(
+            response.headers.get("content-disposition", "")
+        )
+        if not filename:
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S_UTC")
+            filename = f"pi-hole-teleporter_{stamp}.zip"
+        return response.content, filename
