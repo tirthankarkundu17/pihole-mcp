@@ -1,10 +1,14 @@
 {
   "mcpServers": {
     "pihole": {
-      "command": "d:\\Projects\\pihole\\.venv\\Scripts\\python.exe",
-      "args": ["-m", "pihole_mcp.server"],
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/tirthankarkundu17/pihole-mcp",
+        "pihole-mcp"
+      ],
       "env": {
-        "PIHOLE_URL": "https://192.168.29.75",
+        "PIHOLE_URL": "YOUR_PIHOLE_URL",
         "PIHOLE_PASSWORD": "YOUR_PIHOLE_APP_PASSWORD",
         "PIHOLE_VERIFY_TLS": "false"
       }
