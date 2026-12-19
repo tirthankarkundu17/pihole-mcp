@@ -1,9 +1,57 @@
-"""Validation helpers for Pi-hole v6 domain, regex, and adlist inputs."""
+"""Validation helpers for Pi-hole v6 domain, regex, adlist, and time-range inputs."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import re
 from urllib.parse import urlparse
+
+
+def parse_timestamp(value: int | float | str) -> int:
+    """Parse a Unix epoch timestamp or ISO-8601 date/datetime string into UTC epoch seconds."""
+    if isinstance(value, bool):
+        raise ValueError("Timestamp must be a Unix epoch number or ISO-8601 string, not bool.")
+    if isinstance(value, (int, float)):
+        ts = int(value)
+        if ts < 0:
+            raise ValueError("Timestamp must be non-negative.")
+        return ts
+
+    raw = value.strip()
+    if not raw:
+        raise ValueError("Timestamp string must not be empty.")
+
+    try:
+        ts = int(float(raw))
+    except ValueError:
+        pass
+    else:
+        if ts < 0:
+            raise ValueError("Timestamp must be non-negative.")
+        return ts
+
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid timestamp '{value}'. Provide Unix epoch seconds or ISO-8601 date/datetime."
+        ) from exc
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp())
+
+
+def validate_time_range(
+    from_time: int | float | str | None,
+    until_time: int | float | str | None,
+) -> tuple[int | None, int | None]:
+    """Validate and normalize an optional (from_time, until_time) range to Unix epoch seconds."""
+    from_ts = parse_timestamp(from_time) if from_time is not None else None
+    until_ts = parse_timestamp(until_time) if until_time is not None else None
+    if from_ts is not None and until_ts is not None and from_ts > until_ts:
+        raise ValueError("from_time must be less than or equal to until_time.")
+    return from_ts, until_ts
 
 
 def validate_domain_rule(kind: str, pattern: str) -> list[str]:

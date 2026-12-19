@@ -224,6 +224,22 @@ class PiHoleClient:
             body["timer"] = timer
         return await self._request("POST", "/api/dns/blocking", json=body)
 
+    @staticmethod
+    def _database_range_params(
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if from_ts is not None:
+            params["from"] = from_ts
+        if until_ts is not None:
+            params["until"] = until_ts
+        for key, value in extra.items():
+            if value is not None:
+                params[key] = value
+        return params
+
     async def get_queries(
         self,
         *,
@@ -231,15 +247,73 @@ class PiHoleClient:
         domain: str | None = None,
         client: str | None = None,
         status: str | None = None,
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+        cursor: int | None = None,
+        disk: bool | None = None,
     ) -> Any:
-        params: dict[str, Any] = {"length": length}
-        if domain:
-            params["domain"] = domain
-        if client:
-            params["client"] = client
-        if status:
-            params["status"] = status
-        return await self._request("GET", "/api/queries", params=params)
+        params = self._database_range_params(
+            from_ts=from_ts,
+            until_ts=until_ts,
+            length=length,
+            domain=domain or None,
+            client=client or None,
+            status=status or None,
+            cursor=cursor,
+            disk=("true" if disk else "false") if disk is not None else None,
+        )
+        timeout = 60.0 if disk else None
+        return await self._request("GET", "/api/queries", params=params, timeout=timeout)
+
+    async def get_database_summary(
+        self,
+        *,
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+    ) -> Any:
+        params = self._database_range_params(from_ts=from_ts, until_ts=until_ts)
+        return await self._request("GET", "/api/stats/database/summary", params=params or None)
+
+    async def get_database_top_domains(
+        self,
+        *,
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+        blocked: bool = False,
+        count: int = 20,
+    ) -> Any:
+        params = self._database_range_params(
+            from_ts=from_ts,
+            until_ts=until_ts,
+            blocked="true" if blocked else "false",
+            count=count,
+        )
+        return await self._request("GET", "/api/stats/database/top_domains", params=params)
+
+    async def get_database_top_clients(
+        self,
+        *,
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+        blocked: bool = False,
+        count: int = 20,
+    ) -> Any:
+        params = self._database_range_params(
+            from_ts=from_ts,
+            until_ts=until_ts,
+            blocked="true" if blocked else "false",
+            count=count,
+        )
+        return await self._request("GET", "/api/stats/database/top_clients", params=params)
+
+    async def get_database_history(
+        self,
+        *,
+        from_ts: int | None = None,
+        until_ts: int | None = None,
+    ) -> Any:
+        params = self._database_range_params(from_ts=from_ts, until_ts=until_ts)
+        return await self._request("GET", "/api/history/database", params=params or None)
 
     # --- Lists (Adlists) ---
 

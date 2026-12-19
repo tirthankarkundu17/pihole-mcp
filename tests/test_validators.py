@@ -1,6 +1,13 @@
 """Unit tests for domain, regex, and adlist input validators."""
 
-from pihole_mcp.validators import validate_adlist_url, validate_domain_rule
+import pytest
+
+from pihole_mcp.validators import (
+    parse_timestamp,
+    validate_adlist_url,
+    validate_domain_rule,
+    validate_time_range,
+)
 
 
 def test_valid_exact_domain() -> None:
@@ -32,3 +39,21 @@ def test_adlist_url_flags_whitelist_and_adsense() -> None:
     assert validate_adlist_url("https://raw.githubusercontent.com/org/repo/WHITELIST.txt")
     assert validate_adlist_url("https://adsense.google.com/adsense/u/0/pub-123/home")
     assert validate_adlist_url("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.plus.txt") == []
+
+
+def test_parse_timestamp_accepts_epoch_and_iso8601() -> None:
+    assert parse_timestamp(1797609600) == 1797609600
+    assert parse_timestamp("1797609600") == 1797609600
+    assert parse_timestamp("2026-12-19T00:00:00Z") == 1797638400
+    assert parse_timestamp("2026-12-19") == 1797638400
+
+
+def test_parse_timestamp_and_range_reject_invalid_inputs() -> None:
+    with pytest.raises(ValueError):
+        parse_timestamp(True)
+    with pytest.raises(ValueError):
+        parse_timestamp(-10)
+    with pytest.raises(ValueError):
+        parse_timestamp("not-a-date")
+    with pytest.raises(ValueError, match="less than or equal"):
+        validate_time_range(200, 100)

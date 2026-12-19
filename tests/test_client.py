@@ -194,3 +194,64 @@ async def test_network_error_wraps_httpx_error() -> None:
     with pytest.raises(PiHoleAPIError, match="network error"):
         await client.get_blocking()
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_historical_queries_and_database_stats_endpoints() -> None:
+    requests: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        requests.append((request.url.path, dict(request.url.params)))
+        return httpx.Response(200, json={"ok": True})
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    await client.get_queries(
+        length=250,
+        from_ts=1796800000,
+        until_ts=1797664000,
+        cursor=15560000,
+        disk=True,
+        status="GRAVITY",
+    )
+    await client.get_database_summary(from_ts=1796800000, until_ts=1797664000)
+    await client.get_database_top_domains(
+        from_ts=1796800000, until_ts=1797664000, blocked=True, count=25
+    )
+    await client.get_database_top_clients(
+        from_ts=1796800000, until_ts=1797664000, blocked=False, count=15
+    )
+    await client.get_database_history(from_ts=1796800000, until_ts=1797664000)
+    await client.close()
+
+    assert requests[0] == (
+        "/api/queries",
+        {
+            "from": "1796800000",
+            "until": "1797664000",
+            "length": "250",
+            "status": "GRAVITY",
+            "cursor": "15560000",
+            "disk": "true",
+        },
+    )
+    assert requests[1] == (
+        "/api/stats/database/summary",
+        {"from": "1796800000", "until": "1797664000"},
+    )
+    assert requests[2] == (
+        "/api/stats/database/top_domains",
+        {"from": "1796800000", "until": "1797664000", "blocked": "true", "count": "25"},
+    )
+    assert requests[3] == (
+        "/api/stats/database/top_clients",
+        {"from": "1796800000", "until": "1797664000", "blocked": "false", "count": "15"},
+    )
+    assert requests[4] == (
+        "/api/history/database",
+        {"from": "1796800000", "until": "1797664000"},
+    )
