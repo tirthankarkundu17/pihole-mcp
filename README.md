@@ -12,7 +12,7 @@ A local Python **MCPServer** (`mcp` 2.x + `httpx`) for inspecting and managing a
 
 | Category | Tools |
 | --- | --- |
-| **Status & Logs** | `pihole_get_summary`, `pihole_get_blocking`, `pihole_set_blocking`, `pihole_get_queries` |
+| **Status & Logs** | `pihole_get_summary`, `pihole_get_blocking`, `pihole_set_blocking`, `pihole_get_queries`, `pihole_get_database_summary`, `pihole_get_database_top_domains`, `pihole_get_database_top_clients`, `pihole_get_database_history` |
 | **Adlists** | `pihole_list_adlists`, `pihole_add_adlist`, `pihole_update_adlist`, `pihole_delete_adlist` |
 | **Domain Rules** | `pihole_list_domains`, `pihole_add_domain`, `pihole_delete_domain` |
 | **Groups & Clients** | `pihole_list_groups`, `pihole_list_clients` |

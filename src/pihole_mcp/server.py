@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from functools import wraps
 import hashlib
 from pathlib import Path
@@ -13,7 +14,11 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from pihole_mcp.client import PiHoleAPIError, PiHoleClient, PiHoleConfig
-from pihole_mcp.validators import validate_adlist_url, validate_domain_rule
+from pihole_mcp.validators import (
+    validate_adlist_url,
+    validate_domain_rule,
+    validate_time_range,
+)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -78,6 +83,22 @@ async def pihole_set_blocking(
     return await _client(ctx).set_blocking(blocking=blocking, timer=timer_seconds)
 
 
+def _resolve_time_window(
+    from_time: int | float | str | None,
+    until_time: int | float | str | None,
+    days: int | None,
+) -> tuple[int | None, int | None]:
+    """Resolve either a rolling `days` window or explicit `from_time`/`until_time` bounds."""
+    if days is not None:
+        if isinstance(days, bool) or days <= 0:
+            raise ValueError("days must be a positive integer.")
+        if from_time is not None or until_time is not None:
+            raise ValueError("Specify either 'days' or 'from_time'/'until_time', not both.")
+        until_ts = int(datetime.now(timezone.utc).timestamp())
+        return until_ts - days * 86400, until_ts
+    return validate_time_range(from_time, until_time)
+
+
 @mcp.tool()
 @_tool_errors
 async def pihole_get_queries(
@@ -86,16 +107,102 @@ async def pihole_get_queries(
     domain: str | None = None,
     client: str | None = None,
     status: str | None = None,
+    from_time: int | float | str | None = None,
+    until_time: int | float | str | None = None,
+    days: int | None = None,
+    cursor: int | None = None,
+    disk: bool | None = None,
 ) -> Any:
-    """Fetch recent DNS query logs from FTL with optional domain, client, and status filters."""
-    if length < 1 or length > 500:
-        raise ValueError("length must be between 1 and 500.")
+    """Fetch DNS query logs from FTL with optional filters, pagination cursor, and historical DB lookup.
+
+    Pass ``days`` (e.g. ``10``) or ``from_time``/``until_time`` (Unix epoch or ISO-8601)
+    with ``disk=True`` to query beyond the default 24-hour in-memory window.
+    """
+    if length < 1 or length > 1000:
+        raise ValueError("length must be between 1 and 1000.")
+    if cursor is not None and cursor < 0:
+        raise ValueError("cursor must be a non-negative query ID.")
+    from_ts, until_ts = _resolve_time_window(from_time, until_time, days)
     return await _client(ctx).get_queries(
         length=length,
         domain=domain,
         client=client,
         status=status,
+        from_ts=from_ts,
+        until_ts=until_ts,
+        cursor=cursor,
+        disk=disk,
     )
+
+
+@mcp.tool()
+@_tool_errors
+async def pihole_get_database_summary(
+    ctx: Context,
+    from_time: int | float | str | None = None,
+    until_time: int | float | str | None = None,
+    days: int | None = None,
+) -> Any:
+    """Get aggregate query/block totals from pihole-FTL.db over a historical time window."""
+    from_ts, until_ts = _resolve_time_window(from_time, until_time, days)
+    return await _client(ctx).get_database_summary(from_ts=from_ts, until_ts=until_ts)
+
+
+@mcp.tool()
+@_tool_errors
+async def pihole_get_database_top_domains(
+    ctx: Context,
+    from_time: int | float | str | None = None,
+    until_time: int | float | str | None = None,
+    days: int | None = None,
+    blocked: bool = False,
+    count: int = 20,
+) -> Any:
+    """Get top requested or blocked domains from pihole-FTL.db over a historical time window."""
+    if count < 1 or count > 500:
+        raise ValueError("count must be between 1 and 500.")
+    from_ts, until_ts = _resolve_time_window(from_time, until_time, days)
+    return await _client(ctx).get_database_top_domains(
+        from_ts=from_ts,
+        until_ts=until_ts,
+        blocked=blocked,
+        count=count,
+    )
+
+
+@mcp.tool()
+@_tool_errors
+async def pihole_get_database_top_clients(
+    ctx: Context,
+    from_time: int | float | str | None = None,
+    until_time: int | float | str | None = None,
+    days: int | None = None,
+    blocked: bool = False,
+    count: int = 20,
+) -> Any:
+    """Get top clients (overall or blocked) from pihole-FTL.db over a historical time window."""
+    if count < 1 or count > 500:
+        raise ValueError("count must be between 1 and 500.")
+    from_ts, until_ts = _resolve_time_window(from_time, until_time, days)
+    return await _client(ctx).get_database_top_clients(
+        from_ts=from_ts,
+        until_ts=until_ts,
+        blocked=blocked,
+        count=count,
+    )
+
+
+@mcp.tool()
+@_tool_errors
+async def pihole_get_database_history(
+    ctx: Context,
+    from_time: int | float | str | None = None,
+    until_time: int | float | str | None = None,
+    days: int | None = None,
+) -> Any:
+    """Get time-bucketed DNS query history from pihole-FTL.db over a historical time window."""
+    from_ts, until_ts = _resolve_time_window(from_time, until_time, days)
+    return await _client(ctx).get_database_history(from_ts=from_ts, until_ts=until_ts)
 
 
 @mcp.tool()

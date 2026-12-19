@@ -7,7 +7,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 import pytest
 
 from pihole_mcp.client import PiHoleAPIError
-from pihole_mcp.server import mcp, pihole_export_teleporter
+from pihole_mcp.server import (
+    mcp,
+    pihole_export_teleporter,
+    pihole_get_database_history,
+    pihole_get_database_summary,
+    pihole_get_database_top_clients,
+    pihole_get_database_top_domains,
+    pihole_get_queries,
+)
 
 
 @pytest.mark.asyncio
@@ -19,6 +27,10 @@ async def test_all_pihole_tools_registered() -> None:
         "pihole_get_blocking",
         "pihole_set_blocking",
         "pihole_get_queries",
+        "pihole_get_database_summary",
+        "pihole_get_database_top_domains",
+        "pihole_get_database_top_clients",
+        "pihole_get_database_history",
         "pihole_list_adlists",
         "pihole_add_adlist",
         "pihole_update_adlist",
@@ -75,3 +87,73 @@ async def test_tool_surfaces_pihole_api_error_as_tool_error(tmp_path: Path) -> N
 
     with pytest.raises(ToolError, match="403"):
         await pihole_export_teleporter(ctx, output_path=str(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_historical_tools_resolve_days_and_iso_ranges() -> None:
+    recorded: list[tuple[str, dict]] = []
+
+    class FakeClient:
+        async def get_queries(self, **kwargs: object) -> dict:
+            recorded.append(("queries", dict(kwargs)))
+            return {"queries": []}
+
+        async def get_database_summary(self, **kwargs: object) -> dict:
+            recorded.append(("summary", dict(kwargs)))
+            return {"sum_queries": 100}
+
+        async def get_database_top_domains(self, **kwargs: object) -> dict:
+            recorded.append(("top_domains", dict(kwargs)))
+            return {"domains": []}
+
+        async def get_database_top_clients(self, **kwargs: object) -> dict:
+            recorded.append(("top_clients", dict(kwargs)))
+            return {"clients": []}
+
+        async def get_database_history(self, **kwargs: object) -> dict:
+            recorded.append(("history", dict(kwargs)))
+            return {"history": []}
+
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context={"client": FakeClient()})
+    )
+
+    await pihole_get_queries(ctx, length=100, days=10, cursor=500, disk=True)
+    await pihole_get_database_summary(ctx, from_time="2026-12-10T00:00:00Z", until_time="2026-12-19T00:00:00Z")
+    await pihole_get_database_top_domains(ctx, days=10, blocked=True, count=25)
+    await pihole_get_database_top_clients(ctx, days=10, blocked=False, count=15)
+    await pihole_get_database_history(ctx, days=10)
+
+    assert recorded[0][0] == "queries"
+    assert recorded[0][1]["until_ts"] - recorded[0][1]["from_ts"] == 10 * 86400
+    assert recorded[0][1]["cursor"] == 500
+    assert recorded[0][1]["disk"] is True
+
+    assert recorded[1] == (
+        "summary",
+        {"from_ts": 1796860800, "until_ts": 1797638400},
+    )
+    assert recorded[2][1]["blocked"] is True
+    assert recorded[2][1]["count"] == 25
+    assert recorded[3][1]["blocked"] is False
+    assert recorded[3][1]["count"] == 15
+    assert recorded[4][1]["until_ts"] - recorded[4][1]["from_ts"] == 10 * 86400
+
+
+@pytest.mark.asyncio
+async def test_historical_tools_reject_ambiguous_or_invalid_inputs() -> None:
+    class FakeClient:
+        pass
+
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context={"client": FakeClient()})
+    )
+
+    with pytest.raises(ToolError, match="not both"):
+        await pihole_get_database_summary(ctx, from_time="2026-12-10", days=10)
+    with pytest.raises(ToolError, match="positive integer"):
+        await pihole_get_database_history(ctx, days=0)
+    with pytest.raises(ToolError, match="between 1 and 500"):
+        await pihole_get_database_top_domains(ctx, days=10, count=999)
+    with pytest.raises(ToolError, match="between 1 and 1000"):
+        await pihole_get_queries(ctx, length=2000)
