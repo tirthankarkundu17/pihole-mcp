@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, Literal
+from functools import wraps
+import hashlib
+from pathlib import Path
+from typing import Any, Literal, ParamSpec, TypeVar
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
-from pihole_mcp.client import PiHoleClient, PiHoleConfig
+from pihole_mcp.client import PiHoleAPIError, PiHoleClient, PiHoleConfig
 from pihole_mcp.validators import validate_adlist_url, validate_domain_rule
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 @asynccontextmanager
@@ -29,19 +36,37 @@ def _client(ctx: Context) -> PiHoleClient:
     return ctx.request_context.lifespan_context["client"]
 
 
+def _tool_errors(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    """Surface API, validation, and filesystem errors as MCP ToolError."""
+
+    @wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await fn(*args, **kwargs)
+        except ToolError:
+            raise
+        except (PiHoleAPIError, ValueError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    return wrapper
+
+
 @mcp.tool()
+@_tool_errors
 async def pihole_get_summary(ctx: Context) -> Any:
     """Get Pi-hole DNS summary statistics (queries, blocked %, gravity count, clients)."""
     return await _client(ctx).get_summary()
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_get_blocking(ctx: Context) -> Any:
     """Check whether Pi-hole DNS blocking is currently enabled or paused on a timer."""
     return await _client(ctx).get_blocking()
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_set_blocking(
     ctx: Context,
     blocking: bool,
@@ -54,6 +79,7 @@ async def pihole_set_blocking(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_get_queries(
     ctx: Context,
     length: int = 50,
@@ -73,6 +99,7 @@ async def pihole_get_queries(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_list_adlists(
     ctx: Context,
     list_type: Literal["block", "allow"] | None = None,
@@ -82,6 +109,7 @@ async def pihole_list_adlists(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_add_adlist(
     ctx: Context,
     address: str,
@@ -104,6 +132,7 @@ async def pihole_add_adlist(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_update_adlist(
     ctx: Context,
     address: str,
@@ -123,6 +152,7 @@ async def pihole_update_adlist(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_delete_adlist(
     ctx: Context,
     address: str,
@@ -133,6 +163,7 @@ async def pihole_delete_adlist(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_list_domains(
     ctx: Context,
     rule_type: Literal["allow", "deny"] | None = None,
@@ -145,6 +176,7 @@ async def pihole_list_domains(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_add_domain(
     ctx: Context,
     domain: str,
@@ -169,6 +201,7 @@ async def pihole_add_domain(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_delete_domain(
     ctx: Context,
     domain: str,
@@ -180,24 +213,28 @@ async def pihole_delete_domain(
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_list_groups(ctx: Context) -> Any:
     """List all Pi-hole client/domain groups."""
     return await _client(ctx).get_groups()
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_list_clients(ctx: Context) -> Any:
     """List configured Pi-hole clients and their group assignments."""
     return await _client(ctx).get_clients()
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_get_config(ctx: Context, section: str | None = None) -> Any:
     """Inspect Pi-hole v6 configuration (optionally scoped to a section like 'dns' or 'database')."""
     return await _client(ctx).get_config(section=section)
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_update_config(ctx: Context, config_patch: dict[str, Any]) -> Any:
     """Patch Pi-hole v6 configuration keys (requires webserver.api.app_sudo=true when using an App Password)."""
     if not config_patch:
@@ -206,9 +243,45 @@ async def pihole_update_config(ctx: Context, config_patch: dict[str, Any]) -> An
 
 
 @mcp.tool()
+@_tool_errors
 async def pihole_run_gravity(ctx: Context) -> Any:
     """Trigger a Pi-hole Gravity update (equivalent to 'pihole -g')."""
     return await _client(ctx).run_gravity()
+
+
+@mcp.tool()
+@_tool_errors
+async def pihole_export_teleporter(
+    ctx: Context,
+    output_path: str,
+    overwrite: bool = False,
+) -> Any:
+    """Export a Pi-hole Teleporter backup archive (.zip) to a local file or directory path."""
+    if not output_path or not output_path.strip():
+        raise ValueError("output_path must not be empty.")
+
+    data, default_filename = await _client(ctx).export_teleporter()
+    raw_path = output_path.strip()
+    target = Path(raw_path).expanduser()
+
+    if raw_path.endswith(("/", "\\")) or target.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        dest = target / default_filename
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        dest = target
+
+    if dest.exists() and not overwrite:
+        raise ValueError(f"Destination file already exists: {dest}. Pass overwrite=True to replace it.")
+
+    dest.write_bytes(data)
+    return {
+        "ok": True,
+        "path": str(dest.resolve()),
+        "filename": dest.name,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
 
 
 def main() -> None:

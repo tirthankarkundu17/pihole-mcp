@@ -98,3 +98,99 @@ async def test_missing_password_raises_clear_error() -> None:
     with pytest.raises(PiHoleAPIError, match="PIHOLE_PASSWORD"):
         await client.get_summary()
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_export_teleporter_returns_binary_archive_and_filename() -> None:
+    archive_bytes = b"PK\x03\x04fake-teleporter-zip-payload"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        if request.url.path == "/api/teleporter" and request.method == "GET":
+            return httpx.Response(
+                200,
+                content=archive_bytes,
+                headers={
+                    "Content-Type": "application/zip",
+                    "Content-Disposition": 'attachment; filename="pi-hole_teleporter_test.zip"',
+                },
+            )
+        return httpx.Response(204)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    data, filename = await client.export_teleporter()
+    await client.close()
+
+    assert data == archive_bytes
+    assert filename == "pi-hole_teleporter_test.zip"
+
+
+@pytest.mark.asyncio
+async def test_export_teleporter_fallback_filename_and_empty_error() -> None:
+    def handler_fallback(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        if request.url.path == "/api/teleporter":
+            return httpx.Response(200, content=b"PK\x03\x04data")
+        return httpx.Response(204)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler_fallback),
+    )
+    data, filename = await client.export_teleporter()
+    await client.close()
+
+    assert data == b"PK\x03\x04data"
+    assert filename.startswith("pi-hole-teleporter_") and filename.endswith(".zip")
+
+    def handler_empty(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        if request.url.path == "/api/teleporter":
+            return httpx.Response(200, content=b"")
+        return httpx.Response(204)
+
+    empty_client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler_empty),
+    )
+    with pytest.raises(PiHoleAPIError, match="empty archive"):
+        await empty_client.export_teleporter()
+    await empty_client.close()
+
+
+@pytest.mark.asyncio
+async def test_teleporter_403_includes_app_sudo_hint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        if request.url.path == "/api/teleporter":
+            return httpx.Response(403, json={"error": {"message": "Forbidden"}})
+        return httpx.Response(204)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(PiHoleAPIError, match="app_sudo"):
+        await client.export_teleporter()
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_network_error_wraps_httpx_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(PiHoleAPIError, match="network error"):
+        await client.get_blocking()
+    await client.close()
