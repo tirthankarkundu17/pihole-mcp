@@ -332,12 +332,16 @@ class PiHoleClient:
     ) -> Any:
         body: dict[str, Any] = {
             "address": address,
-            "type": list_type,
             "comment": comment,
             "enabled": enabled,
             "groups": groups if groups is not None else [0],
         }
-        return await self._request("POST", "/api/lists", json=body)
+        return await self._request(
+            "POST",
+            "/api/lists",
+            params={"type": list_type},
+            json=body,
+        )
 
     async def update_list(
         self,

@@ -255,3 +255,57 @@ async def test_historical_queries_and_database_stats_endpoints() -> None:
         "/api/history/database",
         {"from": "1796800000", "until": "1797664000"},
     )
+
+
+@pytest.mark.asyncio
+async def test_add_list_sends_type_as_query_param() -> None:
+    seen: list[tuple[str, str, dict[str, str], dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            return httpx.Response(200, json={"session": {"valid": True, "sid": "sid-1"}})
+        body = json.loads(request.content.decode()) if request.content else {}
+        seen.append((request.method, request.url.path, dict(request.url.params), body))
+        return httpx.Response(201, json={"lists": [{"address": body.get("address")}]})
+
+    client = PiHoleClient(
+        PiHoleConfig(base_url="https://pi.hole", password="secret"),
+        transport=httpx.MockTransport(handler),
+    )
+    await client.add_list(
+        "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt",
+        list_type="block",
+        comment="HaGeZi Multi PRO",
+        groups=[0],
+        enabled=True,
+    )
+    await client.add_list(
+        "https://example.com/allow.txt",
+        list_type="allow",
+        groups=[0, 1],
+        enabled=False,
+    )
+    await client.close()
+
+    assert seen[0] == (
+        "POST",
+        "/api/lists",
+        {"type": "block"},
+        {
+            "address": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.txt",
+            "comment": "HaGeZi Multi PRO",
+            "enabled": True,
+            "groups": [0],
+        },
+    )
+    assert seen[1] == (
+        "POST",
+        "/api/lists",
+        {"type": "allow"},
+        {
+            "address": "https://example.com/allow.txt",
+            "comment": "",
+            "enabled": False,
+            "groups": [0, 1],
+        },
+    )
